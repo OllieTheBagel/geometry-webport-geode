@@ -24179,6 +24179,7 @@
       })("/Resources", "");
       return out;
     }
+    const CATSDF_TEXTURE_FILE = /^(?:difficon_(?:0[0-9]|10|auto)_btn_001|difficulty_(?:0[0-9]|10|auto)_btn2?_001)-(?:hd|uhd)\.png$/i;
     // Finds the folder inside the pack that matches the game's Resources
     // folder (packs are often zipped with an extra top folder or a
     // "resources" folder).
@@ -24192,7 +24193,11 @@
         bestCount = -1;
       for (const prefix of prefixes) {
         let count = 0;
-        for (const p of paths) if (p.startsWith(prefix) && known.has(p.slice(prefix.length).toLowerCase())) count++;
+        for (const p of paths) {
+          if (!p.startsWith(prefix)) continue;
+          const relative = p.slice(prefix.length).toLowerCase();
+          if (known.has(relative) || CATSDF_TEXTURE_FILE.test(relative)) count++;
+        }
         if (count > bestCount || (count === bestCount && prefix.length < best.length)) {
           best = prefix;
           bestCount = count;
