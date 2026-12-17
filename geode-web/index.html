@@ -24267,7 +24267,7 @@
     // sprites (e.g. 105 missing from GJ_GameSheet04). The game then crashes
     // on the main menu. So each pack sheet is extended with the sprites it is
     // missing, copied from the game's own sheet. Done once per pack and kept.
-    const MERGE_KEY = (id) => id + ":merged-v3";
+    const MERGE_KEY = (id) => id + ":merged-v4";
     function parsePlist(text) {
       const doc = new DOMParser().parseFromString(text, "application/xml");
       const conv = (node) => {
@@ -24378,6 +24378,109 @@
       pImg.close && pImg.close();
       return { plist: new TextEncoder().encode(writePlist(pack)), pngPath: dir + (pTex ? pTex.v : gTex.v), png, added: items.length };
     }
+    async function catsDfSheetFiles(files) {
+      const fs = Module.FS,
+        texturePattern = /^(?:difficon_(?:0[0-9]|10|auto)_btn_001|difficulty_(?:0[0-9]|10|auto)_btn2?_001)-(hd|uhd)\.png$/i,
+        textures = files.map((f) => ({ ...f, match: texturePattern.exec(f.path.split("/").pop()) })).filter((f) => f.match);
+      if (!textures.length) return [];
+      const resources = [];
+      (function walk(dir, relative) {
+        for (const name of fs.readdir(dir)) {
+          if (name === "." || name === "..") continue;
+          const path = dir + "/" + name,
+            rel = relative + name;
+          try {
+            const stat = fs.stat(path);
+            if (fs.isDir(stat.mode)) walk(path, rel + "/");
+            else if (/\.plist$/i.test(name)) resources.push(rel);
+          } catch (e) {}
+        }
+      })("/Resources", "");
+      const fixed = [];
+      for (const plistPath of resources) {
+        const sheetVariant = /-(hd|uhd)\.plist$/i.exec(plistPath)?.[1]?.toLowerCase();
+        let game;
+        try {
+          game = parsePlist(new TextDecoder().decode(fs.readFile("/Resources/" + plistPath)));
+        } catch (e) {
+          continue;
+        }
+        const gameFrames = get(game, "frames"),
+          metadata = get(game, "metadata"),
+          gameTexture = get(metadata, "textureFileName") || get(metadata, "realTextureFileName");
+        if (!gameFrames || gameFrames.t !== "dict" || !gameTexture) continue;
+        const frameByName = new Map(gameFrames.v.map(([name, frame]) => [name.toLowerCase(), frame]));
+        const items = [];
+        for (const texture of textures) {
+          const variant = texture.match[1].toLowerCase();
+          if (variant !== (sheetVariant || "uhd")) continue;
+          const stem = texture.path.split("/").pop().replace(/-(?:hd|uhd)\.png$/i, "").toLowerCase();
+          const entry = frameByName.get(stem + ".png") || frameByName.get(stem);
+          if (!entry) continue;
+          try {
+            const image = await createImageBitmap(texture.blob, { premultiplyAlpha: "none", colorSpaceConversion: "none" });
+            items.push({ name: gameFrames.v.find(([name]) => frameByName.get(name.toLowerCase()) === entry)[0], frame: entry, image });
+          } catch (e) {
+            mod.log.warn("Could not read CatsDF texture " + texture.path + ":", e);
+          }
+        }
+        if (!items.length) continue;
+        try {
+          const PAD = 2,
+            width = Math.max(256, ...items.map((item) => item.image.width)),
+            positions = [];
+          let x = 0,
+            y = 0,
+            rowHeight = 0;
+          for (const item of items) {
+            if (x + item.image.width > width) {
+              x = 0;
+              y += rowHeight + PAD;
+              rowHeight = 0;
+            }
+            positions.push({ x, y });
+            x += item.image.width + PAD;
+            rowHeight = Math.max(rowHeight, item.image.height);
+          }
+          const height = y + rowHeight,
+            canvas = new OffscreenCanvas(width, height),
+            context = canvas.getContext("2d"),
+            pack = JSON.parse(JSON.stringify(game)),
+            packFrames = get(pack, "frames");
+          context.imageSmoothingEnabled = false;
+          packFrames.v = [];
+          for (let i = 0; i < items.length; i++) {
+            const { name, frame, image } = items[i],
+              { x: px, y: py } = positions[i],
+              clonedFrame = JSON.parse(JSON.stringify(frame)),
+              rectKey = get(clonedFrame, "textureRect") ? "textureRect" : "frame",
+              rect = get(clonedFrame, rectKey);
+            if (!rect) {
+              image.close && image.close();
+              continue;
+            }
+            rect.v = "{{" + px + "," + py + "},{" + image.width + "," + image.height + "}}";
+            for (const [key, value] of clonedFrame.v) {
+              if (key === "textureRotated" || key === "rotated") value.t = "false";
+            }
+            context.drawImage(image, px, py);
+            packFrames.v.push([name, clonedFrame]);
+            image.close && image.close();
+          }
+          const size = get(get(pack, "metadata"), "size");
+          if (size) size.v = "{" + width + "," + height + "}";
+          const result = await mergeSheet(plistPath, new TextEncoder().encode(writePlist(pack)), new Uint8Array(await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer()));
+          if (result) {
+            fixed.push({ path: plistPath, blob: new Blob([result.plist]) }, { path: result.pngPath, blob: new Blob([result.png], { type: "image/png" }) });
+            mod.log.info("Added " + items.length + " CatsDF textures to " + plistPath);
+          }
+        } catch (e) {
+          for (const item of items) item.image.close && item.image.close();
+          mod.log.warn("Could not prepare CatsDF textures for " + plistPath + ":", e);
+        }
+      }
+      return fixed;
+    }
     // Returns the pack's files with older sprite sheets fixed (cached).
     async function packFilesFixed(d, pack) {
       const cached = await idbGet(d, "files", MERGE_KEY(pack.id));
@@ -24394,6 +24497,7 @@
       if (cached && cached.done) return withFixes(cached.files, cached.dropped || []);
       const byPath = new Map(files.map((f) => [f.path.toLowerCase(), f])),
         fixed = [];
+      fixed.push(...(await catsDfSheetFiles(files)));
       for (const f of files) {
         if (!/\.plist$/i.test(f.path)) continue;
         try {
