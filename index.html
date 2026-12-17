@@ -39,6 +39,7 @@
 
   // Primary custom Cloudflare worker with CodeTabs fallback
   window.__gdProxyBases = [
+    "https://boomlings.ale7208.workers.dev/?url=",
     "https://boomlings.ivan-makarov12341.workers.dev/?url=",
     "https://api.codetabs.com/v1/proxy/?quest="
   ];
@@ -80,6 +81,9 @@
   window.__gdProxyBuild = function(base, target) {
     if (target.startsWith("http://www.boomlings.com")) {
       target = target.replace("http://", "https://");
+    }
+    if (base.includes("api.codetabs.com")) {
+      return base + encodeURIComponent(target);
     }
     return base + target;
   };

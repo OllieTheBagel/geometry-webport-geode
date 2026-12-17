@@ -26292,6 +26292,26 @@
           return null;
         }
         const local = window.location.origin + "/" + target.hostname + target.pathname + target.search;
+        const candidates = [];
+        if (
+          target.hostname === "boomlings.com" ||
+          target.hostname === "www.boomlings.com"
+        ) {
+          for (const proxyBase of BOOMLINGS_WORKER_PROXIES) {
+            candidates.push(proxyBase + encodeURIComponent(target.href));
+          }
+          for (const proxyOrigin of PROXY_ORIGINS) {
+            const origin = proxyOrigin.replace(/\/$/, "");
+            candidates.push(origin + target.pathname + target.search);
+          }
+          for (const apiOrigin of FALLBACK_API_ORIGINS) {
+            const origin = apiOrigin.replace(/\/$/, "");
+            const apiPath = target.pathname.replace(/^\/+/, "");
+            candidates.push(
+              origin + "/?b=" + encodeURIComponent(apiPath + target.search),
+            );
+          }
+        }
         // Big downloads skip the host PC when the browser can get them
         // itself: Newgrounds songs are fetched straight from Newgrounds when
         // its file server allows it (the local server only looks up the
@@ -26299,6 +26319,7 @@
         if (target.hostname === "audio.ngfiles.com") return [target.href, local];
         if (/newgrounds\.com$/.test(target.hostname) && /^\/audio\/download\/\d+/.test(target.pathname))
           return [local + (target.search ? "&" : "?") + "direct=1", local];
+        if (candidates.length) return candidates;
         return [local];
       }
       const isRetryableStatus = (status) =>
